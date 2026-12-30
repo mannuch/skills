@@ -1,14 +1,15 @@
 ---
 name: code-review
-description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs both reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
+description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) along three axes: Standards (does the code follow this repo's documented coding standards?), Spec (does the code match what the originating issue/spec asked for?) and Bugs (does the code do something wrong, whatever the issue says?). Runs the reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
 ---
 
-Two-axis review of the changes since a fixed point the user supplies:
+Three-axis review of the changes since a fixed point the user supplies:
 
 - **Standards**: does the code conform to this repo's documented coding standards?
 - **Spec**: does the code faithfully implement the originating issue / spec?
+- **Bugs**: does the code do something wrong: crash, corrupt state, or give a wrong answer?
 
-Both axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
+The axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
 
 The issue tracker should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
 
@@ -20,7 +21,7 @@ Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main
 
 The diff is `git diff --merge-base <fixed-point>` plus the untracked files (`git ls-files --others --exclude-standard`). List the commits with `git log <fixed-point>..HEAD --oneline`.
 
-Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside two parallel sub-agents.
+Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside three parallel sub-agents.
 
 ### 2. Identify the spec source
 
@@ -55,9 +56,9 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 - **Middle Man**: a class or function that mostly just delegates onward. → cut it, call the real target direct.
 - **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
 
-### 4. Spawn both sub-agents in parallel
+### 4. Spawn the sub-agents in parallel
 
-Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
+Issue the three sub-agent calls together, in the foreground, and aggregate the reports they return.
 
 **Standards sub-agent prompt** should include:
 
@@ -71,19 +72,43 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 - The path or fetched contents of the spec.
 - The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding."
 
-If the spec is missing, skip the Spec sub-agent and note this in the final report.
+**Bugs sub-agent prompt** should include:
 
-### 5. Aggregate
+- Both diff commands and the commit list, and a scratch directory outside the repo for any script it writes.
+- **Not** the spec's account of why the change is right, nor the PR description: this reviewer should judge what the code does, not what it was meant to do.
+- The checklist below, pasted in full (the sub-agent has no other access to it).
+- The brief: "Find bugs. Read the changed code *and its callers and readers*, not only the hunks. For each candidate, name the concrete input or state and the wrong result it gives, then try to confirm it: trace the code path, or write and run a small script. Report each as **confirmed** (say how: reproduced, or traced) or **plausible** (say what you could not check). Drop anything you can refute. Say whether the change introduced it or it was there before. Do not report style, naming or missing features. Do not edit the repo."
 
-Present the two reports under `## Standards` and `## Spec` headings, verbatim or lightly cleaned. Do **not** merge or rerank findings, because the two axes are deliberately separate (see _Why two axes_).
+What to look for:
+
+- **The same bug next door**: the change fixes one path; do sibling handlers, other callers, or the mirror case have it too?
+- **A fix that stops short**: is there a second condition, gate or early return that still sees the old value?
+- **Order**: is state written before everything that reads it, and not after?
+- **Boundaries**: empty, zero, negative, exactly at the limit, first and last day, off by one, rounding.
+- **Absent values**: a `None`, a missing key or a default argument that silently picks the wrong behaviour.
+- **Failure paths**: an error swallowed, state left half-written, a retry that does the thing twice.
+- **Shared assumptions**: a definition changed in one place while another reader still uses the old one.
+- **Concurrency and shared state**: caches keyed too loosely, mutable defaults, globals.
+- **Tests**: would the new test fail without the fix? One that passes either way hides a bug.
+
+If the spec is missing, skip the Spec sub-agent and note this in the final report. The Bugs sub-agent always runs.
+
+### 5. Check the bugs yourself
+
+A sub-agent's bug report is a claim. Before passing one on, confirm it in the code, and run the reproduction if there is one. Move any you could not confirm to **plausible**, and drop any that turn out wrong.
+
+### 6. Aggregate
+
+Present the reports under `## Bugs`, `## Standards` and `## Spec` headings, verbatim or lightly cleaned. Give each bug its cause, its effect, how likely it is, and whether the change introduced it. Do **not** merge or rerank findings across axes, because they are deliberately separate (see _Why three axes_). If two axes found the same thing, report it once, under Bugs, and mention it in the other.
 
 End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
 
-## Why two axes
+## Why three axes
 
-A change can pass one axis and fail the other:
+A change can pass two axes and fail the third:
 
 - Code that follows every standard but implements the wrong thing → **Standards pass, Spec fail.**
 - Code that does exactly what the issue asked but breaks the project's conventions → **Spec pass, Standards fail.**
+- Code that is clean and does what the issue asked, but crashes on an input the issue never mentioned → **Standards and Spec pass, Bugs fail.**
 
-Reporting them separately stops one axis from masking the other.
+Reporting them separately stops one axis from masking another.
