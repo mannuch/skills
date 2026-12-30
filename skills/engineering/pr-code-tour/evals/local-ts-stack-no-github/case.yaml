@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: local-ts-stack-no-github
+expected_outcome: |
+  A tour of two local TypeScript branches with no remote: limiter-1-bucket's TokenBucket, and limiter-2-wire read against limiter-1-bucket (not main) with stops on the Limiter's eviction, the config, and the 429 in server.ts; nothing from scripts/bench.ts or docs; no invented GitHub links.
+context:
+  scaffold_script: place-files.sh
